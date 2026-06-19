@@ -140,6 +140,18 @@ RUN_EXAMPLES = True
 # Some convenience helper functions used throughout the notebook
 
 
+def get_device(gpu=0):
+    "Pick the best available device: CUDA > MPS (Apple Silicon) > CPU."
+    if torch.cuda.is_available():
+        return torch.device(f"cuda:{gpu}")
+    if (
+        getattr(torch.backends, "mps", None)
+        and torch.backends.mps.is_available()
+    ):
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
 def is_interactive_notebook():
     return __name__ == "__main__"
 
@@ -1433,10 +1445,14 @@ def build_vocabulary(spacy_de, spacy_en):
     def tokenize_en(text):
         return tokenize(text, spacy_en)
 
+    # NOTE: the Multi30k test split distributed via torchtext is currently
+    # corrupted (raw gzip bytes that fail UTF-8 decoding), so it is omitted
+    # from vocab construction. train + val cover the vocabulary at min_freq=2;
+    # tokens unique to test would fall back to <unk> anyway.
     print("Building German Vocabulary ...")
     train, val, test = datasets.Multi30k(language_pair=("de", "en"))
     vocab_src = build_vocab_from_iterator(
-        yield_tokens(train + val + test, tokenize_de, index=0),
+        yield_tokens(train + val, tokenize_de, index=0),
         min_freq=2,
         specials=["<s>", "</s>", "<blank>", "<unk>"],
     )
@@ -1444,7 +1460,7 @@ def build_vocabulary(spacy_de, spacy_en):
     print("Building English Vocabulary ...")
     train, val, test = datasets.Multi30k(language_pair=("de", "en"))
     vocab_tgt = build_vocab_from_iterator(
-        yield_tokens(train + val + test, tokenize_en, index=1),
+        yield_tokens(train + val, tokenize_en, index=1),
         min_freq=2,
         specials=["<s>", "</s>", "<blank>", "<unk>"],
     )
@@ -1623,13 +1639,22 @@ def train_worker(
     config,
     is_distributed=False,
 ):
-    print(f"Train worker process using GPU: {gpu} for training", flush=True)
-    torch.cuda.set_device(gpu)
+    # Distributed training is CUDA-only (NCCL). In the non-distributed case
+    # `gpu` is the device object chosen by get_device() (cuda/mps/cpu); in the
+    # distributed case it is the CUDA device index for this worker process.
+    if is_distributed:
+        device = torch.device(f"cuda:{gpu}")
+        torch.cuda.set_device(gpu)
+    else:
+        device = gpu if isinstance(gpu, torch.device) else get_device(gpu)
+    print(
+        f"Train worker process using device: {device} for training", flush=True
+    )
 
     pad_idx = vocab_tgt["<blank>"]
     d_model = 512
     model = make_model(len(vocab_src), len(vocab_tgt), N=6)
-    model.cuda(gpu)
+    model.to(device)
     module = model
     is_main_process = True
     if is_distributed:
@@ -1643,10 +1668,10 @@ def train_worker(
     criterion = LabelSmoothing(
         size=len(vocab_tgt), padding_idx=pad_idx, smoothing=0.1
     )
-    criterion.cuda(gpu)
+    criterion.to(device)
 
     train_dataloader, valid_dataloader = create_dataloaders(
-        gpu,
+        device,
         vocab_src,
         vocab_tgt,
         spacy_de,
@@ -1673,8 +1698,8 @@ def train_worker(
             valid_dataloader.sampler.set_epoch(epoch)
 
         model.train()
-        print(f"[GPU{gpu}] Epoch {epoch} Training ====", flush=True)
-        _, train_state = run_epoch(
+        print(f"[{device}] Epoch {epoch} Training ====", flush=True)
+        train_mean_loss, train_state = run_epoch(
             (Batch(b[0], b[1], pad_idx) for b in train_dataloader),
             model,
             SimpleLossCompute(module.generator, criterion),
@@ -1685,13 +1710,15 @@ def train_worker(
             train_state=train_state,
         )
 
-        GPUtil.showUtilization()
+        if device.type == "cuda":
+            GPUtil.showUtilization()
         if is_main_process:
             file_path = "%s%.2d.pt" % (config["file_prefix"], epoch)
             torch.save(module.state_dict(), file_path)
-        torch.cuda.empty_cache()
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
 
-        print(f"[GPU{gpu}] Epoch {epoch} Validation ====", flush=True)
+        print(f"[{device}] Epoch {epoch} Validation ====", flush=True)
         model.eval()
         sloss = run_epoch(
             (Batch(b[0], b[1], pad_idx) for b in valid_dataloader),
@@ -1702,7 +1729,15 @@ def train_worker(
             mode="eval",
         )
         print(sloss)
-        torch.cuda.empty_cache()
+        if is_main_process:
+            # [overfit-watch] parseable per-epoch train vs val avg loss
+            print(
+                "[%s] EPOCH_SUMMARY epoch=%d train_loss=%.4f val_loss=%.4f"
+                % (device, epoch, float(train_mean_loss), float(sloss[0])),
+                flush=True,
+            )
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
 
     if is_main_process:
         file_path = "%sfinal.pt" % config["file_prefix"]
@@ -1732,7 +1767,14 @@ def train_model(vocab_src, vocab_tgt, spacy_de, spacy_en, config):
         )
     else:
         train_worker(
-            0, 1, vocab_src, vocab_tgt, spacy_de, spacy_en, config, False
+            get_device(),
+            1,
+            vocab_src,
+            vocab_tgt,
+            spacy_de,
+            spacy_en,
+            config,
+            False,
         )
 
 
@@ -1751,8 +1793,12 @@ def load_trained_model():
     if not exists(model_path):
         train_model(vocab_src, vocab_tgt, spacy_de, spacy_en, config)
 
+    device = get_device()
     model = make_model(len(vocab_src), len(vocab_tgt), N=6)
-    model.load_state_dict(torch.load("multi30k_model_final.pt"))
+    model.load_state_dict(
+        torch.load("multi30k_model_final.pt", map_location=device)
+    )
+    model.to(device)
     return model
 
 
@@ -1905,9 +1951,12 @@ def check_outputs(
 def run_model_example(n_examples=5):
     global vocab_src, vocab_tgt, spacy_de, spacy_en
 
+    device = get_device()
+    print(f"Using device: {device}")
+
     print("Preparing Data ...")
     _, valid_dataloader = create_dataloaders(
-        torch.device("cpu"),
+        device,
         vocab_src,
         vocab_tgt,
         spacy_de,
@@ -1920,8 +1969,9 @@ def run_model_example(n_examples=5):
 
     model = make_model(len(vocab_src), len(vocab_tgt), N=6)
     model.load_state_dict(
-        torch.load("multi30k_model_final.pt", map_location=torch.device("cpu"))
+        torch.load("multi30k_model_final.pt", map_location=device)
     )
+    model.to(device)
 
     print("Checking Model Outputs:")
     example_data = check_outputs(
