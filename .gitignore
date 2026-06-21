@@ -1,4 +1,5 @@
 *.ipynb
+!the_annotated_transformer.ko.ipynb
 .ipynb_checkpoints
 .data
 *.pt
