@@ -9,6 +9,13 @@ http://nlp.seas.harvard.edu/annotated-transformer/
 
 
 
+# Korean Translation (한국어 번역)
+
+A Korean translation of the walkthrough is available as [`the_annotated_transformer.ko.py`](the_annotated_transformer.ko.py) (jupytext source) and [`the_annotated_transformer.ko.ipynb`](the_annotated_transformer.ko.ipynb) (the notebook generated from it, without outputs). Only the prose is translated; code, code comments and docstrings are kept identical to the English source.
+
+To regenerate the notebook after editing the `.py` file, run `jupytext --to ipynb --update the_annotated_transformer.ko.py`.
+
+
 # Package Dependencies
 
 Use `requirements.txt` to install library dependencies with pip:
