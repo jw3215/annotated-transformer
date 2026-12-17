@@ -77,7 +77,7 @@
 # <li><a href="#training-the-system">시스템 학습</a></li>
 # </ul></li>
 # <li><a href="#additional-components-bpe-search-averaging">추가
-# 구성 요소: BPE, 서치, 평균화</a></li>
+# 구성 요소: BPE, 탐색, 평균화</a></li>
 # <li><a href="#results">결과</a><ul>
 # <li><a href="#attention-visualization">어텐션 시각화</a></li>
 # <li><a href="#encoder-self-attention">인코더 셀프 어텐션</a></li>
@@ -206,7 +206,7 @@ class DummyScheduler:
 #
 # 셀프 어텐션은 때때로 인트라 어텐션(intra-attention)이라고도 불리며, 시퀀스의
 # 표현을 계산하기 위해 단일 시퀀스 내의 서로 다른 위치들을 연관시키는 어텐션
-# 메커니즘이다. 셀프 어텐션은 독해, 추상적 요약, 텍스트 함의, 과제 독립적 문장
+# 메커니즘이다. 셀프 어텐션은 독해, 생성 요약, 텍스트 함의, 과제 독립적 문장
 # 표현 학습 등 다양한 과제에서 성공적으로 사용되어 왔다. 종단 간(end-to-end)
 # 메모리 네트워크는 시퀀스 정렬 순환 대신 순환적 어텐션 메커니즘에 기반하며,
 # 단순 언어 질의응답 및 언어 모델링 과제에서 좋은 성능을 보이는 것으로
@@ -1145,7 +1145,8 @@ example_learning_schedule()
 #
 # 학습 중에는 값이 $\epsilon_{ls}=0.1$인 레이블 스무딩을 적용했다
 # [(cite)](https://arxiv.org/abs/1512.00567). 이는 모델이 더 불확실하도록
-# 학습하게 만들어 perplexity를 악화시키지만, 정확도와 BLEU 점수는 향상시킨다.
+# 학습하게 만들어 혼잡도(perplexity)를 악화시키지만, 정확도와 BLEU 점수는
+# 향상시킨다.
 
 # %% [markdown] id="kNoAVD8bTsqK"
 #
@@ -1824,12 +1825,12 @@ if is_interactive_notebook():
 #
 # > 학습이 끝나면 모델을 디코딩하여 번역 결과 집합을 생성할 수 있다. 여기서는
 # > 단순히 검증 세트의 첫 번째 문장을 번역한다. 이 데이터셋은 꽤 작기 때문에
-# > 그리디 서치를 사용한 번역도 상당히 정확하다.
+# > 그리디 탐색을 사용한 번역도 상당히 정확하다.
 
 # %% [markdown] id="L50i0iEXTsqN"
 # <a id="additional-components-bpe-search-averaging"></a>
 #
-# # 추가 구성 요소: BPE, 서치, 평균화
+# # 추가 구성 요소: BPE, 탐색, 평균화
 #
 
 # %% [markdown] id="NBx1C2_NTsqN"
@@ -1866,7 +1867,7 @@ if False:
 
 # %% [markdown] id="xDKJsSwRTsqN"
 #
-# > 3) 빔 서치(Beam Search): 이것은 여기서 다루기에는 다소 복잡하다. PyTorch
+# > 3) 빔 탐색(Beam Search): 이것은 여기서 다루기에는 다소 복잡하다. PyTorch
 # > 구현은 [OpenNMT-py](https://github.com/OpenNMT/OpenNMT-py/)를 참고하라.
 #
 
@@ -2197,6 +2198,6 @@ show_example(viz_decoder_src)
 #  이 코드가 향후 연구에 유용하기를 바란다. 문제가 있으면 언제든 연락 바란다.
 #
 #
-#  Cheers,
+#  감사합니다,
 #  Sasha Rush, Austin Huang, Suraj Subramanian, Jonathan Sum, Khalid Almubarak,
 #  Stella Biderman
